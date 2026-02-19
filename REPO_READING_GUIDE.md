@@ -4,6 +4,9 @@ A guided tour of the Hyrax codebase for new contributors. This document tells
 you *what to read, in what order, and why*---so you can build a working mental
 model of the system before diving into any one area.
 
+If you are new to the Samvera ecosystem, **start with the Glossary** at the end
+of this document. It defines every domain-specific term you will encounter.
+
 ---
 
 ## Prerequisites
@@ -14,12 +17,8 @@ Before you begin, make sure you understand:
   Engine that gets mounted inside a host application (called a "Hyrax-based
   application"). See the
   [Rails Engines guide](https://guides.rubyonrails.org/engines.html).
-- **Samvera community conventions** --- Hyrax is the Samvera community's
-  flagship repository framework.
-  [samvera.org](https://samvera.org) has background.
-- **Valkyrie** --- An ORM-like persistence abstraction that Hyrax is migrating
-  toward (away from ActiveFedora). Familiarity with its concepts (Resources,
-  Persisters, Query Services) will help.
+- **The terms in the Glossary below** --- Samvera, Valkyrie, Blacklight, Solr,
+  Fedora, PCDM, etc. are all defined at the end of this guide.
 
 ---
 
@@ -445,3 +444,193 @@ spec/
 11. `lib/wings/` (persistence bridge)
 12. `spec/factories/` + a few specs of your choice (testing)
 13. `.dassie/` (see a real host application)
+
+---
+
+## Glossary
+
+Terms are ordered so that foundational concepts come first and later entries
+can reference earlier ones.
+
+### Samvera
+
+The open-source community that builds and maintains Hyrax and its surrounding
+ecosystem of gems. "Samvera" is the umbrella --- Hyrax is its flagship digital
+repository framework. Community coordination happens on Slack (#dev channel)
+and through working groups.
+
+### Fedora (the repository, not the Linux distro)
+
+A server for storing, managing, and preserving digital content. Fedora stores
+objects and their metadata as linked-data resources. In Hyrax, the gem
+**ActiveFedora** provides an ORM-like interface to a Fedora server --- you
+interact with `ActiveFedora::Base` subclasses much like `ActiveRecord` models.
+Hyrax is migrating *away* from ActiveFedora toward Valkyrie (see below).
+
+### Solr
+
+A full-text search and indexing engine (Apache project). Hyrax writes
+"documents" to Solr (via **indexers** in `app/indexers/`) and reads them back
+(via **search builders** in `app/search_builders/`). Every time a work,
+collection, or file set is saved, it gets indexed into Solr so it can be
+discovered through the UI.
+
+### Blacklight
+
+A Ruby on Rails engine that provides the **search and discovery UI** on top of
+Solr. It handles search results pages, faceted filtering, pagination, and
+bookmarks. In Hyrax, every search page you see (the catalog, the dashboard,
+"my works") is powered by Blacklight. The `CatalogController` that Hyrax
+configures is a Blacklight controller.
+
+### PCDM (Portland Common Data Model)
+
+A data model that defines how digital objects relate to each other:
+
+- **Collections** contain Works and/or other Collections
+- **Works** (Objects) contain FileSets
+- **FileSets** contain Files (the actual bitstreams)
+
+This hierarchy is the backbone of Hyrax's domain model. When you see
+`Hyrax::Work`, `Hyrax::FileSet`, `Hyrax::PcdmCollection` --- those are PCDM
+concepts.
+
+### Hydra
+
+A suite of Ruby gems that predates Hyrax and provides foundational plumbing:
+
+| Gem | What it does |
+|---|---|
+| `hydra-head` | Core authorization and access controls |
+| `hydra-works` | Implements the PCDM object model |
+| `hydra-derivatives` | Generates thumbnails, PDFs, video transcodes, etc. |
+| `hydra-editor` | Metadata editing forms |
+| `hydra-file_characterization` | Extracts technical metadata from files (via FITS) |
+
+Hyrax builds on top of these Hydra gems rather than reimplementing their
+functionality.
+
+### Valkyrie
+
+A persistence abstraction layer (like an ORM, but backend-agnostic). Instead
+of tying models to one database, Valkyrie lets you swap storage backends
+through **adapters**:
+
+- **Metadata adapter** --- where object metadata is stored (Postgres, Fedora,
+  memory, etc.)
+- **Storage adapter** --- where files are stored (disk, S3, Fedora, etc.)
+- **Persister** --- writes resources
+- **Query service** --- reads/finds resources
+- **Indexing adapter** --- pushes resources to a search index (Solr)
+
+Hyrax exposes these via `Hyrax.persister`, `Hyrax.query_service`,
+`Hyrax.storage_adapter`, and `Hyrax.index_adapter`. Valkyrie models inherit
+from `Valkyrie::Resource` (not `ActiveRecord::Base`).
+
+### Wings
+
+The **bridge** between legacy ActiveFedora and modern Valkyrie. Wings lets
+Hyrax run both systems simultaneously during the migration:
+
+- Converts Valkyrie resources to ActiveFedora objects (and back)
+- Registers a Valkyrie metadata adapter that delegates to ActiveFedora under
+  the hood
+- Maintains a model registry mapping AF classes to Valkyrie classes
+
+Wings is **deprecated** and will be removed once the ActiveFedora migration is
+complete. It can be disabled with `Hyrax.config.disable_wings = true`.
+Located in `lib/wings/`.
+
+### Goddess
+
+A base module providing shared metadata-adapter and query-service logic that
+**Freyja** and **Frigg** both build on. It handles delegating queries to
+multiple backend services and transforming results between model types.
+Located in `lib/goddess/`.
+
+### Freyja
+
+A Valkyrie metadata adapter that stores objects in **PostgreSQL** while
+maintaining Wings/ActiveFedora compatibility. It extends Goddess and wraps
+`Valkyrie::Persistence::Postgres::Persister`. Use Freyja when your Hyrax
+deployment uses Postgres as the primary metadata store. Located in
+`lib/freyja/`. Can be disabled with `Hyrax.config.disable_freyja = true`.
+
+### Frigg
+
+A Valkyrie metadata adapter that stores objects in **Fedora** while maintaining
+Wings/ActiveFedora compatibility. It extends Goddess and wraps
+`Valkyrie::Persistence::Fedora::Persister`. Use Frigg when your Hyrax
+deployment uses Fedora as the primary metadata store. Located in `lib/frigg/`.
+Can be disabled with `Hyrax.config.disable_frigg = true`.
+
+### Sipity
+
+The **workflow engine** inside Hyrax. It models deposit and review workflows as
+finite state machines:
+
+- `Sipity::Workflow` --- a named workflow (e.g., "default", "mediated_deposit")
+- `Sipity::WorkflowState` --- a state within a workflow (e.g., "pending_review",
+  "deposited")
+- `Sipity::WorkflowAction` --- a transition between states (e.g., "approve",
+  "request_changes")
+- `Sipity::Entity` --- links a domain object (Work) to its current workflow
+  state
+- `Sipity::Agent` --- a user or group that participates in a workflow
+
+Located in `app/models/sipity/`.
+
+### IIIF (International Image Interoperability Framework)
+
+A set of standards for serving images, audio, and video across institutions.
+Hyrax generates **IIIF manifests** (JSON documents describing an object and its
+files) so that any IIIF-compatible viewer can display repository content.
+`IiifManifestPresenter` in `app/presenters/hyrax/` builds these manifests.
+OpenSeadragon is the default image viewer.
+
+### NOID (Nice Opaque Identifier)
+
+A scheme for generating short, opaque, persistent identifiers (e.g.,
+`x920fw85p`). Hyrax uses the `noid-rails` gem to mint identifiers for works,
+file sets, and collections. Configured via `Hyrax.config.noid_template`.
+
+### Questioning Authority (QA)
+
+A gem for looking up **controlled vocabulary** terms from external authority
+sources (Library of Congress, VIAF, Geonames, etc.). In Hyrax, QA powers
+autocomplete in metadata fields so users select standardized terms instead of
+typing free text. Custom authorities live in `app/authorities/qa/`.
+
+### Dassie
+
+The **primary test application** (in `.dassie/`). It is a real Rails app that
+mounts Hyrax as an engine. CI runs tests against Dassie. Browse it to see how
+a host application configures Hyrax --- its `Gemfile`, initializers, and
+generated models show the integration surface.
+
+### Koppie
+
+A **secondary test application** (in `.koppie/`). Similar to Dassie but used to
+test against newer Rails versions (7.2+) and alternative configurations.
+
+### Reform
+
+A Ruby gem for building **form objects** that sit between the web form and the
+domain model. In Hyrax, Reform forms (`app/forms/hyrax/forms/`) handle
+validation, nested attributes, and coercion independently of the persistence
+layer. This means the same form class works whether the backend is
+ActiveFedora or Valkyrie.
+
+### Flipflop
+
+A **feature flag** gem. Hyrax defines toggleable features in
+`config/features.rb` (e.g., `batch_upload`, `proxy_deposit`,
+`cache_work_iiif_manifest`). Admins can flip these on/off at runtime through
+the admin dashboard without redeploying code.
+
+### Draper
+
+A **decorator/presenter** gem. Some Hyrax presenters (like
+`IiifManifestPresenter`) inherit from `Draper::Decorator` and wrap a model
+object, adding view-specific methods while delegating everything else to the
+wrapped object.
